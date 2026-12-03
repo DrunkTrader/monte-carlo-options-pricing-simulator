@@ -1,6 +1,22 @@
+import argparse
+
 import numpy as np
 import matplotlib.pyplot as plt
-from utils import simulate_gbm_paths, monte_carlo_price, black_scholes, compute_greeks
+from utils import (
+    make_rng,
+    simulate_gbm_paths,
+    monte_carlo_price_with_error,
+    black_scholes,
+    compute_greeks,
+)
+
+parser = argparse.ArgumentParser(description="Monte Carlo options pricing simulator")
+parser.add_argument("--seed", type=int, default=None,
+                    help="integer seed for a reproducible run (default: random)")
+parser.add_argument("--no-plot", action="store_true",
+                    help="print results only, skip the chart")
+args = parser.parse_args()
+rng = make_rng(args.seed)
 
 
 # ── 1. User Input With Defaults ──────────────────────────────────────────────
@@ -26,11 +42,12 @@ n_sim = get_input("Number of Simulations     [10000] : ", 10000)
 
 # ── 2. Simulation ────────────────────────────────────────────────────────────
 
-t, paths = simulate_gbm_paths(S0, r, sigma, T, steps, n_sim)
+t, paths = simulate_gbm_paths(S0, r, sigma, T, steps, n_sim, rng=rng)
 
 # ── 3. Pricing ───────────────────────────────────────────────────────────────
 
-mc_call, mc_put = monte_carlo_price(paths, K, r, T)
+mc = monte_carlo_price_with_error(paths, K, r, T)
+mc_call, mc_put = mc["call"]["price"], mc["put"]["price"]
 bs_call, bs_put = black_scholes(S0, K, r, sigma, T)
 
 diff_call = mc_call - bs_call
@@ -51,6 +68,13 @@ print(f"{'Black-Scholes':>15s}    {bs_call:>10.6f}    {bs_put:>10.6f}")
 print()
 print(f"  Call Price Difference (MC - BS): {diff_call:.4f}")
 print(f"  Put Price Difference  (MC - BS): {diff_put:.4f}")
+print()
+print(f"  Call std error: {mc['call']['stderr']:.4f}   "
+      f"95% CI: [{mc['call']['ci95'][0]:.4f}, {mc['call']['ci95'][1]:.4f}]")
+print(f"  Put  std error: {mc['put']['stderr']:.4f}   "
+      f"95% CI: [{mc['put']['ci95'][0]:.4f}, {mc['put']['ci95'][1]:.4f}]")
+print("  (a single run's MC-BS gap is noise of about this size; "
+      "see validate.py for the error over many runs)")
 print("=" * 60)
 print("Options Greeks (Black-Scholes):")
 print(f"    Delta  (Call):  {greeks['delta_call']:.4f}")
@@ -65,6 +89,9 @@ print("=" * 60)
 
 # ── 6. Visualization ────────────────────────────────────────────────────────
 
+if args.no_plot:
+    raise SystemExit(0)
+
 plt.style.use("dark_background")
 
 fig, ax = plt.subplots(figsize=(12, 7))
@@ -73,7 +100,7 @@ ax.set_xlabel("Time (years)")
 ax.set_ylabel("Stock Price")
 
 # Plot 50 random sample paths
-sample_idx = np.random.choice(paths.shape[0], size=min(50, paths.shape[0]), replace=False)
+sample_idx = rng.choice(paths.shape[0], size=min(50, paths.shape[0]), replace=False)
 for idx in sample_idx:
     ax.plot(t, paths[idx], linewidth=0.8, alpha=0.4)
 

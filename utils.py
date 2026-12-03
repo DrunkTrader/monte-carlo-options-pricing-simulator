@@ -2,12 +2,19 @@ import numpy as np
 from scipy.stats import norm
 
 
-def simulate_gbm_paths(S0, r, sigma, T, steps, n_paths):
+def make_rng(seed=None):
+    """Return a numpy Generator. Pass an int seed for reproducible runs."""
+    return np.random.default_rng(seed)
+
+
+def simulate_gbm_paths(S0, r, sigma, T, steps, n_paths, rng=None):
+    if rng is None:
+        rng = make_rng()
     dt = T / steps
     t = np.linspace(0, T, steps + 1)
 
     # Vectorised: generate all random increments at once
-    Z = np.random.standard_normal((n_paths, steps))
+    Z = rng.standard_normal((n_paths, steps))
     drift = (r - 0.5 * sigma ** 2) * dt
     diffusion = sigma * np.sqrt(dt) * Z
 
@@ -42,6 +49,31 @@ def monte_carlo_price(paths, K, r, T):
     put_price = float(discount * np.mean(put_payoff))
 
     return call_price, put_price
+
+
+def monte_carlo_price_with_error(paths, K, r, T):
+    """Monte Carlo price plus its standard error and 95% confidence interval.
+
+    The standard error is std(discounted payoff) / sqrt(N). A single run's
+    difference from Black-Scholes is only meaningful relative to this number.
+    """
+    S_T = paths[:, -1]
+    discount = np.exp(-r * T)
+    n = len(S_T)
+    result = {}
+    for name, payoff in (
+        ("call", np.maximum(S_T - K, 0)),
+        ("put", np.maximum(K - S_T, 0)),
+    ):
+        discounted = discount * payoff
+        price = float(np.mean(discounted))
+        stderr = float(np.std(discounted, ddof=1) / np.sqrt(n))
+        result[name] = {
+            "price": price,
+            "stderr": stderr,
+            "ci95": (price - 1.96 * stderr, price + 1.96 * stderr),
+        }
+    return result
 
 
 def compute_greeks(S0, K, r, sigma, T):

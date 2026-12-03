@@ -154,7 +154,9 @@ The simulator prompts for the following parameters at runtime. Press **Enter** t
 ```
 monte-carlo-options-pricing-simulator/
 ├── main.py             # Entry point — orchestrates input, simulation, output & plot
-├── utils.py            # Core math — GBM simulation, BS pricing, MC pricing, Greeks
+├── utils.py            # Core math — GBM simulation, BS pricing, MC pricing (+ std error), Greeks
+├── validate.py         # Repeats seeded runs and measures MC error vs Black-Scholes
+├── tests/              # pytest suite (pricing, reproducibility, Greeks vs finite differences)
 ├── requirements.txt    # Python dependencies
 └── README.md           # Project Documentation
 ```
@@ -200,7 +202,9 @@ monte-carlo-options-pricing-simulator/
 ##  Running the Simulator
 
 ```bash
-python main.py
+python main.py                    # random run
+python main.py --seed 42          # reproducible run
+python main.py --seed 42 --no-plot  # print results only, no chart
 ```
 
 You will be prompted to enter option parameters. Press **Enter** to accept the default values shown in brackets:
@@ -221,25 +225,67 @@ Number of Simulations     [10000] :
 ============================================================
 Option Price Comparison:
          Method      Call Price      Put Price
-    Monte Carlo     10.438291      5.563102
+    Monte Carlo     10.557482      5.500993
   Black-Scholes     10.450584      5.573526
 
-  Call Price Difference (MC - BS): -0.0123
-  Put Price Difference  (MC - BS): -0.0104
+  Call Price Difference (MC - BS): 0.1069
+  Put Price Difference  (MC - BS): -0.0725
+
+  Call std error: 0.1494   95% CI: [10.2646, 10.8503]
+  Put  std error: 0.0854   95% CI: [5.3335, 5.6685]
+  (a single run's MC-BS gap is noise of about this size; see validate.py for the error over many runs)
 ============================================================
 Options Greeks (Black-Scholes):
     Delta  (Call):  0.6368
-    Delta  (Put):  -0.3632
+    Delta  (Put):   -0.3632
     Gamma:          0.0188
     Vega:           0.3752
-    Theta  (Call):  -0.0174  (per day)
-    Theta  (Put):   -0.0041  (per day)
+    Theta  (Call):  -0.0176  (per day)
+    Theta  (Put):   -0.0045  (per day)
     Rho    (Call):  0.5323
     Rho    (Put):  -0.4189
 ============================================================
 ```
 
+(Output above is from `python main.py --seed 42` with the default inputs.) The Greeks are the
+closed-form Black-Scholes values, not Monte Carlo estimates.
+
 A **matplotlib** window will then display 50 sample GBM paths with annotated pricing and Greeks information.
+
+---
+
+## Accuracy: how close is Monte Carlo to Black-Scholes?
+
+One simulation's gap from Black-Scholes is a single random draw, so it says little by itself. The
+Monte Carlo standard error is `std(discounted payoff) / sqrt(N)`: it shrinks as `1/sqrt(N)`, so
+10x more paths gives only about 3x less error.
+
+`python validate.py` repeats the experiment with fixed seeds (defaults: S0=K=100, r=5%, sigma=20%,
+T=1, 252 steps) and measures the error directly:
+
+| paths | trials | side | mean \|error\| | RMSE | mean std error | runs with \|error\| < 0.03 | 95% CI contains BS price |
+|---:|---:|---|---:|---:|---:|---:|---:|
+| 1,000 | 200 | call | 0.3622 | 0.4634 | 0.4643 | 6% | 94% |
+| 1,000 | 200 | put | 0.2356 | 0.2948 | 0.2739 | 8% | 92% |
+| 10,000 | 200 | call | 0.1246 | 0.1543 | 0.1471 | 18% | 94% |
+| 10,000 | 200 | put | 0.0703 | 0.0880 | 0.0866 | 26% | 94% |
+| 50,000 | 40 | call | 0.0505 | 0.0617 | 0.0658 | 35% | 98% |
+| 50,000 | 40 | put | 0.0326 | 0.0392 | 0.0388 | 45% | 95% |
+
+Reference prices: call 10.4506, put 5.5735. At the default 10,000 paths the call is typically off by
+about 0.12 (about 1.2% of the price). The reported 95% confidence intervals contain the Black-Scholes
+price in about 94% of runs, so the standard-error estimate is well calibrated.
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest
+```
+
+The suite checks Black-Scholes against a known value and put-call parity, seed reproducibility,
+Monte Carlo agreement with Black-Scholes within its standard error, `1/sqrt(N)` error scaling, and
+every Greek against a finite-difference estimate.
 
 ---
 
